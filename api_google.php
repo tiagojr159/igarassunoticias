@@ -63,11 +63,66 @@ function gerarSlug($titulo)
     return trim($slug, '-');
 }
 
+function buscarConteudoUrl(string $url): string
+{
+    if ($url === '') {
+        return '';
+    }
+
+    $context = stream_context_create([
+        'http' => [
+            'timeout' => 2,
+            'follow_location' => 1,
+            'max_redirects' => 5,
+            'header' => "User-Agent: Mozilla/5.0 (compatible; IgarassuNoticiasBot/1.0)\r\n",
+        ],
+        'ssl' => [
+            'verify_peer' => false,
+            'verify_peer_name' => false,
+        ],
+    ]);
+
+    $html = @file_get_contents($url, false, $context);
+    if (!$html || strlen($html) < 500) {
+        return '';
+    }
+
+    $html = preg_replace('/<script\b[^>]*>.*?<\/script>/is', ' ', $html);
+    $html = preg_replace('/<style\b[^>]*>.*?<\/style>/is', ' ', $html);
+    $html = preg_replace('/<noscript\b[^>]*>.*?<\/noscript>/is', ' ', $html);
+
+    $paragraphs = [];
+    if (preg_match_all('/<p\b[^>]*>(.*?)<\/p>/is', $html, $matches)) {
+        foreach ($matches[1] as $paragraph) {
+            $text = html_entity_decode(strip_tags($paragraph), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            $text = preg_replace('/\s+/', ' ', trim($text));
+
+            if (strlen($text) < 45) {
+                continue;
+            }
+
+            if (preg_match('/cookies|publicidade|assine|newsletter|compartilhe|whatsapp|instagram|facebook/i', $text)) {
+                continue;
+            }
+
+            $paragraphs[] = $text;
+        }
+    }
+
+    $conteudo = trim(implode("\n\n", array_slice($paragraphs, 0, 18)));
+    if (strlen($conteudo) > 5000) {
+        $conteudo = substr($conteudo, 0, 5000);
+    }
+
+    return $conteudo;
+}
+
 /* ======================================================
    RSS GOOGLE NEWS
 ====================================================== */
 $rssUrl = 'https://news.google.com/rss/search?q=Igarassu&hl=pt-BR&gl=BR&ceid=BR:pt-419';
-$rss = @simplexml_load_file($rssUrl);
+$rssConteudo = @file_get_contents($rssUrl);
+$rss = $rssConteudo ? @simplexml_load_string($rssConteudo) : false;
 
 if (!$rss || !isset($rss->channel->item)) {
     echo "RSS indisponível\n";
@@ -89,6 +144,12 @@ INSERT INTO noticias
     publicado_em
 )
 VALUES (?, ?, ?, ?, ?, 'publicado', ?)
+ON DUPLICATE KEY UPDATE
+    texto = IF(CHAR_LENGTH(VALUES(texto)) > CHAR_LENGTH(texto), VALUES(texto), texto),
+    noticia_url = IF(noticia_url IS NULL OR noticia_url = '', VALUES(noticia_url), noticia_url),
+    fonte = IF(fonte IS NULL OR fonte = '', VALUES(fonte), fonte),
+    status = 'publicado',
+    publicado_em = IF(publicado_em IS NULL, VALUES(publicado_em), publicado_em)
 ";
 
 $stmt = $conn->prepare($sql);
@@ -98,11 +159,16 @@ if (!$stmt) {
 
 $inseridas = 0;
 $falharam  = 0;
+$processadas = 0;
+$limitePorExecucao = 8;
 
 foreach ($rss->channel->item as $item) {
+    if ($processadas >= $limitePorExecucao) {
+        break;
+    }
 
     $titulo = trim((string)$item->title);
-    $texto  = strip_tags((string)$item->description);
+    $descricao = trim(html_entity_decode(strip_tags((string)$item->description), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
     $link   = trim((string)$item->link);
     $fonte  = (string)($item->source ?? 'Google News');
     $data   = strtotime((string)$item->pubDate);
@@ -111,9 +177,17 @@ foreach ($rss->channel->item as $item) {
         continue;
     }
 
+    $processadas++;
+
     $link = strtok($link, '?');
     $slug = gerarSlug($titulo);
     $publicadoEm = date('Y-m-d H:i:s', $data);
+    $textoCompleto = buscarConteudoUrl($link);
+    $texto = strlen($textoCompleto) > strlen($descricao) ? $textoCompleto : $descricao;
+
+    if (trim($texto) === '') {
+        $texto = $titulo;
+    }
 
     $stmt->bind_param(
         'ssssss',

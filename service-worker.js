@@ -1,4 +1,4 @@
-const CACHE_NAME = "igarassu-noticias-v5";
+const CACHE_NAME = "igarassu-noticias-v6";
 const APP_SHELL = [
   "/igarassunoticias/",
   "/igarassunoticias/index.php",
@@ -50,6 +50,28 @@ self.addEventListener("fetch", (event) => {
           const cached = await caches.match(request);
           return cached || caches.match("/igarassunoticias/index.php");
         })
+    );
+    return;
+  }
+
+  const url = new URL(request.url);
+  const isFreshAsset =
+    url.origin === self.location.origin &&
+    /\.(css|js|webmanifest)$/i.test(url.pathname);
+
+  if (isFreshAsset) {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (!response || response.status !== 200 || response.type !== "basic") {
+            return response;
+          }
+
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          return response;
+        })
+        .catch(() => caches.match(request))
     );
     return;
   }

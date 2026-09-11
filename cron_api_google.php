@@ -2,41 +2,25 @@
 error_reporting(E_ALL);
 ini_set('display_errors', 1);
 
-/* =========================================
-   CONFIG
-========================================= */
 $arquivoData = __DIR__ . '/ultima_execucao_google.txt';
-$arquivoApi  = __DIR__ . '/api_google.php';
-$dataHoje    = date('Y-m-d');
+$arquivoApi = __DIR__ . '/api_google.php';
+$intervaloAtualizacao = 2 * 60 * 60;
 
-/* =========================================
-   CRON POR ACESSO
-========================================= */
-function executarUmaVezPorDia($arquivoData, $dataHoje, $arquivoApi)
+function executarACadaDuasHoras(string $arquivoData, string $arquivoApi, int $intervaloAtualizacao): void
 {
     if (!file_exists($arquivoData)) {
         file_put_contents($arquivoData, '');
     }
 
-    $ultimaData = trim(file_get_contents($arquivoData));
+    $ultimaExecucao = trim((string)file_get_contents($arquivoData));
+    $ultimoTimestamp = $ultimaExecucao !== '' ? strtotime($ultimaExecucao) : false;
 
-    if ($ultimaData === $dataHoje) {
-      //  echo "⏭️ Já executado hoje ({$dataHoje}).";
+    if ($ultimoTimestamp && (time() - $ultimoTimestamp) < $intervaloAtualizacao) {
         return;
     }
 
-    // echo "▶️ Executando ingestão de notícias...\n\n";
-
-    // executa o script COMPLETO
     require $arquivoApi;
-
-    // salva data atual
-    file_put_contents($arquivoData, $dataHoje);
-
-   //  echo "\n\n✅ Execução registrada para {$dataHoje}.";
+    file_put_contents($arquivoData, date('Y-m-d H:i:s'));
 }
 
-/* =========================================
-   EXECUÇÃO
-========================================= */
-executarUmaVezPorDia($arquivoData, $dataHoje, $arquivoApi);
+executarACadaDuasHoras($arquivoData, $arquivoApi, $intervaloAtualizacao);

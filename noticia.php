@@ -16,7 +16,6 @@ $sql = "
            DATE_FORMAT(publicado_em, '%d/%m/%Y') AS data_formatada
     FROM noticias
     WHERE slug = ?
-      AND status = 'publicado'
     LIMIT 1
 ";
 $stmt = $conn->prepare($sql);
@@ -83,8 +82,7 @@ $stmt2 = $conn->prepare("
     SELECT titulo, slug, imagem_url,
            DATE_FORMAT(publicado_em, '%d/%m/%Y') AS data_formatada
     FROM noticias
-    WHERE status = 'publicado'
-      AND slug != ?
+    WHERE slug != ?
     ORDER BY RAND()
     LIMIT 10
 ");
@@ -107,7 +105,7 @@ $conn->close();
     <meta name="apple-mobile-web-app-title" content="Igarassu Notícias">
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="apple-touch-icon" href="logo.png">
-    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="styles.css?v=20260911-1730">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
 </head>
 
@@ -166,10 +164,17 @@ $conn->close();
                     </div>
                 <?php endif; ?>
 
-                <!-- BOTÃO COMENTAR -->
-                <button class="btn btn-success mt-4" data-bs-toggle="modal" data-bs-target="#modalComentario">
-                    💬 Comentar
-                </button>
+                <div class="noticia-action-buttons mt-4">
+                    <!-- BOTÃO COMENTAR -->
+                    <button class="btn btn-success" data-bs-toggle="modal" data-bs-target="#modalComentario">
+                        💬 Comentar
+                    </button>
+
+                    <button id="listenFullNewsButton" class="btn btn-success listen-full-news-btn" type="button">
+                        <span class="listen-full-news-icon" aria-hidden="true"></span>
+                        <span id="listenFullNewsLabel">Ouvir notícia completa</span>
+                    </button>
+                </div>
 
             </article>
 
@@ -349,6 +354,37 @@ $conn->close();
                 justify-content: center;
             }
         }
+
+        .noticia-action-buttons {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+
+        .listen-full-news-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            font-weight: 800;
+        }
+
+        .listen-full-news-icon {
+            width: 0;
+            height: 0;
+            border-top: 6px solid transparent;
+            border-bottom: 6px solid transparent;
+            border-left: 9px solid currentColor;
+        }
+
+        .listen-full-news-btn.is-playing .listen-full-news-icon {
+            width: 9px;
+            height: 12px;
+            border-top: 0;
+            border-bottom: 0;
+            border-left: 3px solid currentColor;
+            border-right: 3px solid currentColor;
+        }
     </style>
 
     <div class="modal fade" id="modalComentario" tabindex="-1">
@@ -420,6 +456,137 @@ $conn->close();
         const pwaInstallTip = document.getElementById("pwaInstallTip");
         const pwaInstallText = document.getElementById("pwaInstallText");
         const pwaInstallTipButton = document.getElementById("pwaInstallTipButton");
+        const listenFullNewsButton = document.getElementById("listenFullNewsButton");
+        const listenFullNewsLabel = document.getElementById("listenFullNewsLabel");
+        const fullNewsText = <?= json_encode(
+            'Notícia completa. ' . $noticia['titulo'] . '. ' . trim(strip_tags((string)$noticia['texto'])),
+            JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+        ); ?>;
+        const fullNewsAudio = new Audio();
+        fullNewsAudio.preload = "auto";
+        let fullNewsAudioUrl = "";
+        let fullNewsStopRequested = false;
+
+        const stopFullNewsAudio = () => {
+            fullNewsAudio.pause();
+            fullNewsStopRequested = true;
+            fullNewsAudio.removeAttribute("src");
+            fullNewsAudio.load();
+            if (fullNewsAudioUrl) {
+                URL.revokeObjectURL(fullNewsAudioUrl);
+                fullNewsAudioUrl = "";
+            }
+            if (listenFullNewsButton && listenFullNewsLabel) {
+                listenFullNewsButton.classList.remove("is-playing");
+                listenFullNewsButton.disabled = false;
+                listenFullNewsLabel.textContent = "Ouvir notícia completa";
+            }
+        };
+
+        const playFullNewsAudio = async () => {
+            if (!listenFullNewsButton || !listenFullNewsLabel) {
+                return;
+            }
+
+            if (listenFullNewsButton.classList.contains("is-playing")) {
+                stopFullNewsAudio();
+                return;
+            }
+
+            stopFullNewsAudio();
+            fullNewsStopRequested = false;
+            listenFullNewsButton.classList.add("is-playing");
+            listenFullNewsButton.disabled = true;
+            listenFullNewsLabel.textContent = "Gerando voz";
+
+            try {
+                const chunks = splitFullNewsText(fullNewsText, 2200);
+                for (let i = 0; i < chunks.length; i++) {
+                    if (fullNewsStopRequested) {
+                        return;
+                    }
+
+                    listenFullNewsLabel.textContent = chunks.length > 1 ? `Gerando voz ${i + 1}/${chunks.length}` : "Gerando voz";
+                    await playFullNewsChunk(chunks[i], i, chunks.length);
+                }
+
+                stopFullNewsAudio();
+            } catch (error) {
+                listenFullNewsLabel.textContent = "Voz indisponível";
+                listenFullNewsButton.classList.remove("is-playing");
+                listenFullNewsButton.disabled = false;
+                window.setTimeout(stopFullNewsAudio, 1800);
+            }
+        };
+
+        const splitFullNewsText = (text, maxLength) => {
+            const parts = [];
+            let remaining = text.replace(/\s+/g, " ").trim();
+            while (remaining.length > maxLength) {
+                let cut = remaining.lastIndexOf(". ", maxLength);
+                if (cut < maxLength * 0.45) {
+                    cut = remaining.lastIndexOf(" ", maxLength);
+                }
+                if (cut < 1) {
+                    cut = maxLength;
+                }
+                parts.push(remaining.slice(0, cut + 1).trim());
+                remaining = remaining.slice(cut + 1).trim();
+            }
+            if (remaining) {
+                parts.push(remaining);
+            }
+            return parts;
+        };
+
+        const playFullNewsChunk = async (text, index, total) => {
+            const response = await fetch("api/tts/", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify({
+                        text,
+                        voice: "pt-BR-AntonioNeural",
+                    }),
+                });
+
+            if (!response.ok) {
+                throw new Error("Falha ao gerar audio neural");
+            }
+
+            if (fullNewsStopRequested) {
+                return;
+            }
+
+            const blob = await response.blob();
+            fullNewsAudioUrl = URL.createObjectURL(blob);
+            fullNewsAudio.src = fullNewsAudioUrl;
+            listenFullNewsButton.disabled = false;
+            listenFullNewsLabel.textContent = total > 1 ? `Parar leitura ${index + 1}/${total}` : "Parar leitura";
+
+            await new Promise((resolve, reject) => {
+                fullNewsAudio.onended = resolve;
+                fullNewsAudio.onerror = reject;
+                const playAttempt = fullNewsAudio.play();
+                if (playAttempt && typeof playAttempt.catch === "function") {
+                    playAttempt.catch(() => {
+                        listenFullNewsLabel.textContent = "Clique de novo";
+                        listenFullNewsButton.disabled = false;
+                        reject();
+                    });
+                }
+            });
+
+            if (fullNewsAudioUrl) {
+                URL.revokeObjectURL(fullNewsAudioUrl);
+                fullNewsAudioUrl = "";
+            }
+        };
+
+        if (listenFullNewsButton) {
+            listenFullNewsButton.addEventListener("click", playFullNewsAudio);
+        }
 
         const showInstallControls = () => {
             if (isStandalone) {

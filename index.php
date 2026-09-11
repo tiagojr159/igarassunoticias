@@ -4,6 +4,18 @@
 require_once 'conexao.php';
 require_once 'cron_api_google.php';
 
+$conn->query("
+    UPDATE noticias
+    SET status = 'publicado'
+    WHERE status IS NULL OR status <> 'publicado'
+");
+
+$conn->query("
+    UPDATE noticias
+    SET publicado_em = COALESCE(criado_em, atualizado_em, NOW())
+    WHERE publicado_em IS NULL
+");
+
 /* ===============================
    ÚLTIMAS NOTÍCIAS
 ================================ */
@@ -11,9 +23,7 @@ $sql_ultimas = "
       SELECT id, titulo, slug, imagem_url, categoria,
        DATE_FORMAT(publicado_em, '%d/%m/%Y') AS data_formatada
 FROM noticias
-WHERE status = 'publicado'
-ORDER BY publicado_em DESC
-limit 50
+ORDER BY COALESCE(publicado_em, criado_em, atualizado_em) DESC, id DESC
 ";
 $res = $conn->query($sql_ultimas);
 $ultimasNoticias = [];
@@ -25,12 +35,50 @@ if ($res && $res->num_rows > 0) {
 
 $playlistArquivos = [];
 $audioExtensoes = ['mp3', 'wav', 'ogg', 'm4a', 'aac'];
-foreach ($audioExtensoes as $extensao) {
-    foreach (glob(__DIR__ . '/midia/*.' . $extensao) ?: [] as $arquivoAudio) {
-        $playlistArquivos[] = [
-            'url' => 'midia/' . basename($arquivoAudio),
-            'nome' => pathinfo($arquivoAudio, PATHINFO_FILENAME),
-        ];
+$playerConfig = [
+    'falar_noticia_entre_musicas' => true,
+    'falar_hora_antes_noticia' => false,
+];
+
+$playlistJson = __DIR__ . '/data/player_musicas.json';
+$configJson = __DIR__ . '/data/player_config.json';
+
+if (is_file($configJson)) {
+    $configDados = json_decode((string)file_get_contents($configJson), true);
+    if (is_array($configDados)) {
+        $playerConfig = array_merge($playerConfig, $configDados);
+    }
+}
+
+if (is_file($playlistJson)) {
+    $playlistDados = json_decode((string)file_get_contents($playlistJson), true);
+    if (is_array($playlistDados)) {
+        foreach ($playlistDados as $musica) {
+            if (empty($musica['ativo']) || empty($musica['arquivo'])) {
+                continue;
+            }
+
+            $arquivoRelativo = ltrim((string)$musica['arquivo'], '/\\');
+            if (!is_file(__DIR__ . '/' . $arquivoRelativo)) {
+                continue;
+            }
+
+            $playlistArquivos[] = [
+                'url' => $arquivoRelativo,
+                'nome' => $musica['nome'] ?: pathinfo($arquivoRelativo, PATHINFO_FILENAME),
+            ];
+        }
+    }
+}
+
+if (!$playlistArquivos) {
+    foreach ($audioExtensoes as $extensao) {
+        foreach (glob(__DIR__ . '/midia/*.' . $extensao) ?: [] as $arquivoAudio) {
+            $playlistArquivos[] = [
+                'url' => 'midia/' . basename($arquivoAudio),
+                'nome' => pathinfo($arquivoAudio, PATHINFO_FILENAME),
+            ];
+        }
     }
 }
 
@@ -57,7 +105,7 @@ if ($resImgs && $resImgs->num_rows > 0) {
 
 
 
-$sql_total = "SELECT COUNT(*) AS total FROM noticias WHERE status='publicado'";
+$sql_total = "SELECT COUNT(*) AS total FROM noticias";
 $res_total = $conn->query($sql_total);
 $totalNoticias = 0;
 
@@ -75,10 +123,9 @@ if ($res_total && $row = $res_total->fetch_assoc()) {
 ================================ */
 $sql_mais_lidas = "
     SELECT titulo, noticia_url
-    FROM noticias
-    WHERE status='publicado'
-    ORDER BY acessos DESC
-    LIMIT 5
+FROM noticias
+ORDER BY acessos DESC
+LIMIT 5
 ";
 $resultado_mais_lidas = $conn->query($sql_mais_lidas);
 
@@ -87,9 +134,8 @@ $resultado_mais_lidas = $conn->query($sql_mais_lidas);
 ================================ */
 $sql_categorias = "
     SELECT DISTINCT categoria
-    FROM noticias
-    WHERE status='publicado'
-      AND categoria IS NOT NULL
+FROM noticias
+WHERE categoria IS NOT NULL
     ORDER BY categoria ASC
 ";
 $resultado_categorias = $conn->query($sql_categorias);
@@ -109,138 +155,141 @@ $conn->close();
     <meta name="apple-mobile-web-app-title" content="Igarassu Notícias">
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="apple-touch-icon" href="logo.png">
-    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="styles.css?v=20260911-1730">
 
     <style>
         /* ================= PLAYER AUTOMÁTICO ================= */
         .smart-player {
             position: relative;
             overflow: hidden;
-            padding: 20px;
-            border-radius: 24px;
+            padding: 18px;
+            border-radius: 10px;
             background:
-                radial-gradient(circle at top right, rgba(17, 211, 110, 0.18), transparent 32%),
-                linear-gradient(160deg, rgba(4, 11, 8, 0.98), rgba(10, 31, 20, 0.92));
-            border: 1px solid rgba(255, 255, 255, 0.12);
-            box-shadow: 0 18px 40px rgba(0, 0, 0, 0.4);
+                linear-gradient(90deg, rgba(30, 255, 139, 0.2), transparent 42%) top left / 100% 2px no-repeat,
+                radial-gradient(circle at 18% 18%, rgba(29, 185, 84, 0.3), transparent 24%),
+                linear-gradient(180deg, #03110a 0%, #061b10 58%, #020704 100%);
+            border: 1px solid rgba(56, 255, 156, 0.26);
+            box-shadow: 0 18px 45px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
             color: #fff;
         }
 
         .smart-player::before {
             content: "";
             position: absolute;
-            inset: auto -40px -40px auto;
-            width: 140px;
-            height: 140px;
-            border-radius: 50%;
-            background: rgba(0, 200, 83, 0.08);
-            filter: blur(8px);
+            inset: 14px;
+            border-radius: 8px;
+            border: 1px solid rgba(255, 255, 255, 0.07);
+            pointer-events: none;
         }
 
         .smart-player-head {
             position: relative;
             display: flex;
-            align-items: center;
+            align-items: flex-start;
             justify-content: space-between;
             gap: 12px;
-            margin-bottom: 18px;
+            margin-bottom: 16px;
+            z-index: 1;
         }
 
         .smart-player-kicker {
             display: inline-flex;
             align-items: center;
             gap: 8px;
-            font-size: 11px;
-            letter-spacing: 0.16em;
+            font-size: 10px;
+            letter-spacing: 0.24em;
             text-transform: uppercase;
-            color: rgba(255, 255, 255, 0.68);
+            color: rgba(221, 255, 234, 0.72);
         }
 
         .smart-player-dot {
-            width: 9px;
-            height: 9px;
+            width: 10px;
+            height: 10px;
             border-radius: 999px;
-            background: #10d768;
-            box-shadow: 0 0 0 6px rgba(16, 215, 104, 0.15);
+            background: #38ff9c;
+            box-shadow: 0 0 0 6px rgba(56, 255, 156, 0.14), 0 0 18px rgba(56, 255, 156, 0.55);
         }
 
         .smart-player-head h5 {
-            margin: 8px 0 0;
-            font-size: 22px;
-            line-height: 1.15;
+            margin: 10px 0 0;
+            max-width: 150px;
+            font-size: 30px;
+            line-height: 0.96;
             font-family: Georgia, "Times New Roman", serif;
+            letter-spacing: 0;
         }
 
         .smart-player-badge {
-            padding: 8px 12px;
+            margin-top: 12px;
+            padding: 8px 14px;
             border-radius: 999px;
-            border: 1px solid rgba(255, 255, 255, 0.16);
-            background: rgba(255, 255, 255, 0.06);
-            font-size: 11px;
+            border: 1px solid rgba(56, 255, 156, 0.34);
+            background: rgba(255, 255, 255, 0.05);
+            font-size: 10px;
             letter-spacing: 0.08em;
             text-transform: uppercase;
-            color: rgba(255, 255, 255, 0.74);
+            color: #dfffea;
             white-space: nowrap;
+        }
+
+        .smart-player.is-playing .smart-player-badge {
+            color: #02140a;
+            background: #38ff9c;
+            box-shadow: 0 0 22px rgba(56, 255, 156, 0.26);
         }
 
         .smart-player-stage {
             position: relative;
+            display: flex;
+            flex-direction: column;
             z-index: 1;
-            gap: 16px;
+            gap: 12px;
         }
 
         .smart-player-visual {
-            grid-template-columns: 92px 1fr;
-            gap: 14px;
-            align-items: center;
-            padding: 14px;
-            border-radius: 20px;
-            background: rgba(255, 255, 255, 0.05);
-            border: 1px solid rgba(255, 255, 255, 0.08);
-        }
-
-        .smart-player-cover {
-            width: 92px;
-            height: 92px;
-            border-radius: 18px;
-            object-fit: cover;
-            box-shadow: 0 12px 25px rgba(0, 0, 0, 0.35);
+            padding: 16px;
+            border-radius: 8px;
+            background: rgba(4, 18, 10, 0.88);
+            border: 1px solid rgba(56, 255, 156, 0.17);
+            box-shadow: inset 0 0 34px rgba(29, 185, 84, 0.08);
         }
 
         .smart-player-now {
-            font-size: 11px;
-            letter-spacing: 0.15em;
+            font-size: 10px;
+            letter-spacing: 0.22em;
             text-transform: uppercase;
-            color: rgba(255, 255, 255, 0.56);
+            color: rgba(193, 255, 219, 0.58);
         }
 
         .smart-player-track {
-            margin: 6px 0 4px;
-            font-size: 17px;
-            line-height: 1.35;
-            font-weight: 700;
+            margin: 8px 0 8px;
+            font-size: clamp(18px, 2.2vw, 22px);
+            line-height: 1.15;
+            font-weight: 900;
+            color: #ffffff;
+            text-wrap: balance;
         }
 
         .smart-player-news {
             margin: 0;
-            font-size: 13px;
-            line-height: 1.55;
-            color: rgba(255, 255, 255, 0.72);
+            font-size: 12px;
+            line-height: 1.45;
+            color: rgba(234, 255, 242, 0.68);
         }
 
         .smart-player-progress {
             position: relative;
-            height: 6px;
+            height: 9px;
             border-radius: 999px;
             overflow: hidden;
-            background: rgba(255, 255, 255, 0.08);
+            background: rgba(255, 255, 255, 0.1);
         }
 
         .smart-player-progress-bar {
             width: 0%;
             height: 100%;
             border-radius: inherit;
-            background: linear-gradient(90deg, #09c457, #7bffb0);
+            background: linear-gradient(90deg, #38ff9c, #1db954, #dfffea);
             transition: width 0.2s linear;
         }
 
@@ -248,65 +297,62 @@ $conn->close();
             display: flex;
             justify-content: space-between;
             gap: 12px;
-            font-size: 12px;
-            color: rgba(255, 255, 255, 0.62);
+            font-size: 11px;
+            color: rgba(221, 255, 234, 0.64);
         }
 
         .smart-player-controls {
             display: grid;
-            grid-template-columns: repeat(4, minmax(0, 1fr));
-            gap: 10px;
+            grid-template-columns: 44px 1fr 1fr 44px;
+            gap: 8px;
+            align-items: center;
         }
 
         .smart-player-btn {
-            border: 1px solid rgba(255, 255, 255, 0.12);
-            border-radius: 14px;
-            padding: 12px 6px;
-            font-size: 11px;
-            letter-spacing: 0.2em;
+            min-height: 44px;
+            border: 1px solid rgba(56, 255, 156, 0.2);
+            border-radius: 999px;
+            padding: 0 10px;
+            color: #eafff2;
+            font-size: 10px;
+            letter-spacing: 0.14em;
             text-transform: uppercase;
-            font-weight: 700;
+            font-weight: 900;
             cursor: pointer;
-            background: rgba(15, 40, 26, 0.8);
-            transition: transform 0.25s ease, box-shadow 0.25s ease, background 0.25s ease;
-            box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.15);
+            background: rgba(4, 18, 10, 0.72);
+            transition: transform 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
         }
 
         .smart-player-btn:hover {
-            transform: translateY(-2px) scale(1.01);
-            box-shadow: 0 18px 26px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+            transform: translateY(-1px);
+            box-shadow: 0 14px 24px rgba(0, 0, 0, 0.32);
         }
 
         .smart-player-btn.play {
             color: #02140a;
-            background: linear-gradient(135deg, #38ff9c, #1bd46f 60%, #0b7a43);
-            box-shadow: 0 15px 30px rgba(16, 140, 64, 0.4);
+            background: linear-gradient(135deg, #38ff9c, #1db954 58%, #0f7a43);
+            box-shadow: 0 14px 25px rgba(29, 185, 84, 0.32);
         }
 
         .smart-player-btn.stop {
             color: #fff;
-            background: rgba(2, 18, 6, 0.9);
+            background: linear-gradient(135deg, #1a0508, #d90429);
+            border-color: rgba(217, 4, 41, 0.45);
         }
 
         .smart-player-btn.nav {
-            color: #c9ffe1;
-            background: rgba(2, 35, 23, 0.8);
-            border: 1px solid rgba(21, 226, 130, 0.7);
-            box-shadow: 0 12px 22px rgba(3, 26, 15, 0.5);
-        }
-
-        .smart-player-btn.nav {
-            color: #d8ffe7;
-            background: rgba(12, 58, 31, 0.68);
-            border: 1px solid rgba(29, 213, 100, 0.22);
+            color: #38ff9c;
+            background: rgba(5, 30, 16, 0.82);
+            font-size: 13px;
+            letter-spacing: 0;
         }
 
         .smart-player-footer {
             display: flex;
             justify-content: space-between;
             gap: 12px;
-            font-size: 12px;
-            color: rgba(255, 255, 255, 0.58);
+            font-size: 11px;
+            color: rgba(221, 255, 234, 0.58);
         }
 
         @media (max-width: 768px) {
@@ -317,15 +363,6 @@ $conn->close();
 
             .smart-player-badge {
                 align-self: flex-start;
-            }
-
-            .smart-player-visual {
-                grid-template-columns: 1fr;
-            }
-
-            .smart-player-cover {
-                width: 100%;
-                height: 160px;
             }
 
             .smart-player-meta,
@@ -398,6 +435,10 @@ $conn->close();
                 <a href="index.php">Início</a>
                 <a href="tiago.php">Quem Somos</a>
                 <a href="admin/index.php">Admin</a>
+                <div class="accessibility-font-controls" aria-label="Controle de tamanho da letra">
+                    <button id="decreaseFontButton" class="accessibility-font-btn" type="button" aria-label="Diminuir tamanho da letra">-</button>
+                    <button id="increaseFontButton" class="accessibility-font-btn" type="button" aria-label="Aumentar tamanho da letra">+</button>
+                </div>
                 <button id="installAppButton" class="install-app-btn" type="button" hidden>Instalar app</button>
             </nav>
 
@@ -495,7 +536,20 @@ elseif (!empty($imgsRelacionadas[$n['id']])) {
                                         <?= htmlspecialchars($n['titulo']) ?>
                                     </a>
                                 </h4>
-                                <span class="data"><?= $n['data_formatada'] ?></span>
+                                <div class="card-footer-actions">
+                                    <span class="data"><?= $n['data_formatada'] ?></span>
+                                    <button
+                                        class="news-play-btn"
+                                        type="button"
+                                        data-title="<?= htmlspecialchars($n['titulo'], ENT_QUOTES, 'UTF-8') ?>"
+                                        data-category="<?= htmlspecialchars($n['categoria'] ?? 'Geral', ENT_QUOTES, 'UTF-8') ?>"
+                                        data-date="<?= htmlspecialchars($n['data_formatada'], ENT_QUOTES, 'UTF-8') ?>"
+                                        aria-label="Ouvir noticia: <?= htmlspecialchars($n['titulo'], ENT_QUOTES, 'UTF-8') ?>"
+                                    >
+                                        <span class="news-play-icon" aria-hidden="true"></span>
+                                        <span class="news-play-label">Ouvir noticia</span>
+                                    </button>
+                                </div>
                             </div>
                         </article>
                     <?php endforeach; ?>
@@ -665,6 +719,34 @@ elseif (!empty($imgsRelacionadas[$n['id']])) {
         const pwaInstallTip = document.getElementById("pwaInstallTip");
         const pwaInstallText = document.getElementById("pwaInstallText");
         const pwaInstallTipButton = document.getElementById("pwaInstallTipButton");
+        const decreaseFontButton = document.getElementById("decreaseFontButton");
+        const increaseFontButton = document.getElementById("increaseFontButton");
+        const fontStorageKey = "igarassuFontSize";
+        const minFontSize = 14;
+        const maxFontSize = 22;
+        const defaultFontSize = 16;
+
+        const applyFontSize = (size) => {
+            const nextSize = Math.min(Math.max(size, minFontSize), maxFontSize);
+            document.documentElement.style.setProperty("--access-font-size", `${nextSize}px`);
+            localStorage.setItem(fontStorageKey, String(nextSize));
+            return nextSize;
+        };
+
+        let currentFontSize = Number(localStorage.getItem(fontStorageKey)) || defaultFontSize;
+        currentFontSize = applyFontSize(currentFontSize);
+
+        if (decreaseFontButton) {
+            decreaseFontButton.addEventListener("click", () => {
+                currentFontSize = applyFontSize(currentFontSize - 1);
+            });
+        }
+
+        if (increaseFontButton) {
+            increaseFontButton.addEventListener("click", () => {
+                currentFontSize = applyFontSize(currentFontSize + 1);
+            });
+        }
 
         const showInstallControls = () => {
             if (isStandalone) {
@@ -777,6 +859,7 @@ elseif (!empty($imgsRelacionadas[$n['id']])) {
 
         // ================= PLAYER MIDIA + NOTICIAS =================
         const playlist = <?= json_encode($playlistArquivos, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); ?>;
+        const playerConfig = <?= json_encode($playerConfig, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); ?>;
         const noticiasAudio = <?= json_encode(array_map(
             fn($n) => [
                 'titulo' => $n['titulo'],
@@ -791,6 +874,9 @@ elseif (!empty($imgsRelacionadas[$n['id']])) {
         const voiceAudio = new Audio();
         voiceAudio.preload = "auto";
         voiceAudio.volume = 1;
+        const cardVoiceAudio = new Audio();
+        cardVoiceAudio.preload = "auto";
+        cardVoiceAudio.volume = 1;
         const neuralVoiceEndpoint = "api/tts/";
         const neuralVoiceName = "pt-BR-AntonioNeural";
 
@@ -806,7 +892,10 @@ elseif (!empty($imgsRelacionadas[$n['id']])) {
         const playerMetaRight = document.getElementById("playerMetaRight");
         const playerVoiceStatus = document.getElementById("playerVoiceStatus");
         const progressBar = document.getElementById("playerProgressBar");
+        const smartPlayerCard = document.querySelector(".smart-player");
         const canSpeak = typeof fetch === "function" && typeof Audio === "function" && typeof URL !== "undefined";
+        const announceNewsBetweenSongs = playerConfig.falar_noticia_entre_musicas !== false;
+        const announceTimeBeforeNews = playerConfig.falar_hora_antes_noticia === true;
 
         let playerActive = false;
         let songQueue = [];
@@ -819,6 +908,10 @@ elseif (!empty($imgsRelacionadas[$n['id']])) {
         let transitionToken = 0;
         let currentVoiceUrl = "";
         let resolveCurrentVoice = null;
+        let currentCardVoiceUrl = "";
+        let activeNewsButton = null;
+        let cardVoiceToken = 0;
+        let resumeMainAfterCardVoice = false;
 
         const shuffle = (items) => {
             const clone = [...items];
@@ -873,6 +966,130 @@ elseif (!empty($imgsRelacionadas[$n['id']])) {
             }
         };
 
+        const setNewsButtonsIdle = () => {
+            document.querySelectorAll(".news-play-btn.is-playing").forEach((button) => {
+                button.classList.remove("is-playing", "is-loading");
+                button.disabled = false;
+                const label = button.querySelector(".news-play-label");
+                if (label) {
+                    label.textContent = "Ouvir noticia";
+                }
+            });
+            activeNewsButton = null;
+        };
+
+        const cancelCardVoice = (resumeMain = false) => {
+            cardVoiceToken += 1;
+            cardVoiceAudio.pause();
+            cardVoiceAudio.removeAttribute("src");
+            cardVoiceAudio.load();
+            if (currentCardVoiceUrl) {
+                URL.revokeObjectURL(currentCardVoiceUrl);
+                currentCardVoiceUrl = "";
+            }
+            setNewsButtonsIdle();
+
+            if (resumeMain && resumeMainAfterCardVoice && currentSong) {
+                resumeMainAfterCardVoice = false;
+                playerActive = true;
+                const resumeAttempt = smartAudio.play();
+                if (resumeAttempt && typeof resumeAttempt.catch === "function") {
+                    resumeAttempt.catch(() => {
+                        playerActive = false;
+                        playerMetaLeft.textContent = "Clique em Player para continuar";
+                    });
+                }
+                return;
+            }
+
+            if (!resumeMain) {
+                resumeMainAfterCardVoice = false;
+            }
+        };
+
+        const playCardNews = async (button) => {
+            if (!button || !canSpeak) {
+                return;
+            }
+
+            if (activeNewsButton === button && button.classList.contains("is-playing")) {
+                cancelCardVoice(true);
+                return;
+            }
+
+            const shouldResumeMain = playerActive && currentSong && !smartAudio.paused;
+            beginTransition();
+            playerActive = false;
+            smartAudio.pause();
+            cancelVoice();
+            cancelCardVoice();
+            resumeMainAfterCardVoice = shouldResumeMain;
+
+            activeNewsButton = button;
+            cardVoiceToken += 1;
+            const token = cardVoiceToken;
+            button.classList.add("is-loading", "is-playing");
+            button.disabled = true;
+            button.querySelector(".news-play-label").textContent = "Gerando voz";
+
+            const title = cleanNewsTitle(button.dataset.title || "");
+            const text = `${getCurrentTimeSpeech()} ${title}.`;
+
+            try {
+                const response = await fetch(neuralVoiceEndpoint, {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify({
+                        text,
+                        voice: neuralVoiceName,
+                    }),
+                });
+
+                if (!response.ok) {
+                    throw new Error("Falha ao gerar audio neural");
+                }
+
+                const audioBlob = await response.blob();
+                if (activeNewsButton !== button || token !== cardVoiceToken) {
+                    return;
+                }
+
+                currentCardVoiceUrl = URL.createObjectURL(audioBlob);
+                cardVoiceAudio.src = currentCardVoiceUrl;
+                button.disabled = false;
+                button.classList.remove("is-loading");
+                button.querySelector(".news-play-label").textContent = "Parar leitura";
+
+                const finish = () => {
+                    if (activeNewsButton === button) {
+                        cancelCardVoice(true);
+                    }
+                };
+
+                cardVoiceAudio.onended = finish;
+                cardVoiceAudio.onerror = finish;
+                const playAttempt = cardVoiceAudio.play();
+                if (playAttempt && typeof playAttempt.catch === "function") {
+                    playAttempt.catch(() => {
+                        button.querySelector(".news-play-label").textContent = "Clique de novo";
+                        button.classList.remove("is-loading");
+                        button.disabled = false;
+                    });
+                }
+            } catch (error) {
+                button.querySelector(".news-play-label").textContent = "Voz indisponivel";
+                button.classList.remove("is-loading");
+                button.disabled = false;
+                window.setTimeout(() => {
+                    if (activeNewsButton === button) {
+                        cancelCardVoice(true);
+                    }
+                }, 1800);
+            }
+        };
+
         const beginTransition = () => {
             transitionToken += 1;
             return transitionToken;
@@ -888,6 +1105,10 @@ elseif (!empty($imgsRelacionadas[$n['id']])) {
             currentSong = null;
             currentNews = null;
             cancelVoice();
+            cancelCardVoice();
+            if (smartPlayerCard) {
+                smartPlayerCard.classList.remove("is-playing");
+            }
             setPlayerState("Player em espera", "Pausado", "Pressione Player para retomar a sequencia de musicas e noticias.");
             currentTrack.textContent = playlist.length ? "Pronto para tocar novamente" : "Nenhuma faixa encontrada na pasta midia";
             playerMetaLeft.textContent = playlist.length ? "Playlist randomica" : "Adicione arquivos mp3 na pasta midia";
@@ -908,11 +1129,13 @@ elseif (!empty($imgsRelacionadas[$n['id']])) {
                 songHistory.push(song);
             }
 
-            currentTrack.textContent = formatTrackName(song.nome);
-            playerMetaLeft.textContent = "Tocando musica aleatoria";
+            const trackName = formatTrackName(song.nome);
+            currentTrack.textContent = trackName;
+            playerMetaLeft.textContent = "Faixa atual";
             playerVoiceStatus.textContent = "Proxima leitura entre faixas";
-            setPlayerState("Tocando agora", "No ar", currentHeadline.textContent);
+            setPlayerState("Tocando agora", "No ar", `Musica: ${trackName}`);
             smartAudio.src = song.url;
+            smartAudio.load();
 
             const playAttempt = smartAudio.play();
             if (playAttempt && typeof playAttempt.catch === "function") {
@@ -921,7 +1144,10 @@ elseif (!empty($imgsRelacionadas[$n['id']])) {
                     setPlayerState("Autoplay bloqueado", "Interacao", "O navegador bloqueou o autoplay. Clique em Player para iniciar.");
                     playerMetaLeft.textContent = "Autoplay aguardando clique";
                     playerVoiceStatus.textContent = canSpeak ? "Leitura automatica aguardando inicio" : "Leitura por voz indisponivel neste navegador";
-                    currentTrack.textContent = formatTrackName(song.nome);
+                    currentTrack.textContent = trackName;
+                    if (smartPlayerCard) {
+                        smartPlayerCard.classList.remove("is-playing");
+                    }
                     if (registerHistory && songHistory[songHistory.length - 1] === song) {
                         songHistory.pop();
                     }
@@ -994,12 +1220,29 @@ elseif (!empty($imgsRelacionadas[$n['id']])) {
             }
         };
 
+        const getCurrentTimeSpeech = () => {
+            const now = new Date();
+            const timeText = now.toLocaleTimeString("pt-BR", {
+                hour: "2-digit",
+                minute: "2-digit",
+            });
+            return `Agora sao ${timeText}.`;
+        };
+
+        const cleanNewsTitle = (title) =>
+            title
+                .replace(/\s+[-–—]\s+[\w\s.]*\b(?:g1\.globo\.com|folhape\.com\.br|folha\s*pe|uol\.com\.br|terra\.com\.br|cnn\s*brasil|metropoles|estadao|r7)\b.*$/i, "")
+                .replace(/\s+[-–—]\s+[\w.-]+\.(?:com|com\.br|br|net|org)(?:\.\w+)?\b.*$/i, "")
+                .replace(/\s+/g, " ")
+                .trim();
+
         const speakNewsItem = async (noticia, registerHistory = true, token = transitionToken) => {
             if (!playerActive || !noticia || !canSpeak || token !== transitionToken) {
                 return;
             }
 
-            const texto = `Noticia em destaque. ${noticia.titulo}. Categoria ${noticia.categoria || "Geral"}. Publicada em ${noticia.data}.`;
+            const horaCerta = announceTimeBeforeNews ? `${getCurrentTimeSpeech()} ` : "";
+            const texto = `${horaCerta}Noticia em destaque. ${noticia.titulo}. Categoria ${noticia.categoria || "Geral"}. Publicada em ${noticia.data}.`;
 
             currentPhase = "news";
             currentNews = noticia;
@@ -1017,7 +1260,7 @@ elseif (!empty($imgsRelacionadas[$n['id']])) {
         };
 
         const speakRandomNews = (token = transitionToken) => {
-            if (!playerActive || !noticiasAudio.length || !canSpeak) {
+            if (!announceNewsBetweenSongs || !playerActive || !noticiasAudio.length || !canSpeak) {
                 return Promise.resolve();
             }
 
@@ -1033,6 +1276,7 @@ elseif (!empty($imgsRelacionadas[$n['id']])) {
 
             playerActive = true;
             cancelVoice();
+            cancelCardVoice();
 
             if (smartAudio.src && smartAudio.paused && currentSong) {
                 const resumeAttempt = smartAudio.play();
@@ -1110,6 +1354,14 @@ elseif (!empty($imgsRelacionadas[$n['id']])) {
         stopButton.addEventListener("click", stopPlayback);
         nextButton.addEventListener("click", goNext);
 
+        document.querySelectorAll(".news-play-btn").forEach((button) => {
+            button.addEventListener("click", (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                playCardNews(button);
+            });
+        });
+
         const hoverStart = () => {
             document.body.classList.add("hover-cue");
             startPlayback(false);
@@ -1119,7 +1371,17 @@ elseif (!empty($imgsRelacionadas[$n['id']])) {
 
         smartAudio.addEventListener("play", () => {
             playerActive = true;
-            setPlayerState("Tocando agora", "No ar", currentHeadline.textContent);
+            if (smartPlayerCard) {
+                smartPlayerCard.classList.add("is-playing");
+            }
+            if (currentSong) {
+                const trackName = formatTrackName(currentSong.nome);
+                currentTrack.textContent = trackName;
+                playerMetaLeft.textContent = "Faixa atual";
+                setPlayerState("Tocando agora", "No ar", `Musica: ${trackName}`);
+            } else {
+                setPlayerState("Tocando agora", "No ar", currentHeadline.textContent);
+            }
             playerMetaRight.textContent = `${playlist.length} faixas`;
         });
 
@@ -1135,7 +1397,12 @@ elseif (!empty($imgsRelacionadas[$n['id']])) {
         smartAudio.addEventListener("ended", async () => {
             const token = beginTransition();
             progressBar.style.width = "100%";
-            await speakRandomNews(token);
+            if (smartPlayerCard) {
+                smartPlayerCard.classList.remove("is-playing");
+            }
+            if (announceNewsBetweenSongs) {
+                await speakRandomNews(token);
+            }
             if (!playerActive || token !== transitionToken) {
                 return;
             }
@@ -1148,6 +1415,9 @@ elseif (!empty($imgsRelacionadas[$n['id']])) {
 
         smartAudio.addEventListener("error", () => {
             beginTransition();
+            if (smartPlayerCard) {
+                smartPlayerCard.classList.remove("is-playing");
+            }
             currentHeadline.textContent = "Nao foi possivel reproduzir esta faixa. Pulando para a proxima.";
             setTimeout(() => {
                 if (playerActive) {

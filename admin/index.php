@@ -4,11 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-
-  <!-- Bootstrap CSS (CDN) -->
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-
-  <!-- Seu CSS -->
   <link href="../styles.css" rel="stylesheet">
 </head>
 <body>
@@ -18,21 +14,30 @@
 
         <div class="col-md-4">
             <a href="noticias.php" class="btn btn-success w-100 p-4">
-                📰 Gerenciar Notícias
+                Gerenciar Noticias
             </a>
         </div>
 
         <div class="col-md-4">
             <a href="comentarios.php" class="btn btn-primary w-100 p-4">
-                💬 Gerenciar Comentários
+                Gerenciar Comentarios
             </a>
         </div>
 
         <div class="col-md-4">
             <a href="usuarios.php" class="btn btn-warning w-100 p-4">
-                👤 Cadastrar Usuário
+                Cadastrar Usuario
+            </a>
+        </div>
+
+        <div class="col-md-4">
+            <a href="musicas.php" class="btn btn-success w-100 p-4">
+                Player de Musicas
             </a>
         </div>
 
     </div>
 </div>
+
+</body>
+</html>
