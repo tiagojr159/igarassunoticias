@@ -1,7 +1,9 @@
 # Configs / secrets
 config.php
 config*.php
+data/player_config.json
 .env
+ultima_execucao_google
 ultima_execucao_google.txt
 # Logs / runtime
 error_log
@@ -9,4 +11,3 @@ error_log
 
 # Uploads / media (ajuste se quiser versionar)
 uploads/
-

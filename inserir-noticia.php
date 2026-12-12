@@ -1,4 +1,24 @@
+<?php
+session_start();
+if (!isset($_SESSION['admin'])) {
+    header('Location: login.php');
+    exit;
+}
 
+if (!isset($_SESSION['csrf_carga_noticias'])) {
+    $_SESSION['csrf_carga_noticias'] = bin2hex(random_bytes(32));
+}
+$csrfCarga = $_SESSION['csrf_carga_noticias'];
+session_write_close();
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $csrfRecebido = $_POST['csrf_carga_noticias'] ?? '';
+    if (!is_string($csrfRecebido) || !hash_equals($csrfCarga, $csrfRecebido)) {
+        http_response_code(403);
+        exit('Recarregue a página e tente novamente.');
+    }
+}
+?>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -86,7 +106,6 @@ error_reporting(E_ALL);
 
 require_once 'conexao.php'; // deve criar $conn (mysqli)
 
-$SENHA_FIXA = '1234'; // 🔐 senha mocada
 $mensagem = "";
 $falhas = [];
 $duplicadas = 0;
@@ -129,111 +148,105 @@ function getColunas($conn) {
 // ===============================
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
-    $senha = $_POST['senha'] ?? '';
     $jsonTexto = $_POST['json'] ?? '';
 
-    if ($senha !== $SENHA_FIXA) {
-        $mensagem = "❌ Senha incorreta.";
+    $dados = json_decode($jsonTexto, true);
+
+    if (!$dados || !isset($dados['noticias'])) {
+        $mensagem = "❌ JSON inválido.";
     } else {
 
-        $dados = json_decode($jsonTexto, true);
+        $conn->set_charset('utf8mb4');
+        $colunas = getColunas($conn);
 
-        if (!$dados || !isset($dados['noticias'])) {
-            $mensagem = "❌ JSON inválido.";
-        } else {
+        $ok = 0;
+        $erro = 0;
 
-            $conn->set_charset('utf8mb4');
-            $colunas = getColunas($conn);
+        foreach ($dados['noticias'] as $i => $n) {
 
-            $ok = 0;
-            $erro = 0;
+            $titulo = trim($n['titulo'] ?? '');
+            $textoCompleto = trim($n['texto'] ?? $n['corpo'] ?? $n['conteudo'] ?? $n['conteúdo'] ?? '');
+            $resumo = trim($n['resumo'] ?? '');
+            $texto = $textoCompleto !== '' ? $textoCompleto : $resumo;
 
-            foreach ($dados['noticias'] as $i => $n) {
-
-                $titulo = trim($n['titulo'] ?? '');
-                $textoCompleto = trim($n['texto'] ?? $n['corpo'] ?? $n['conteudo'] ?? $n['conteúdo'] ?? '');
-                $resumo = trim($n['resumo'] ?? '');
-                $texto = $textoCompleto !== '' ? $textoCompleto : $resumo;
-
-                if ($titulo === '' || $texto === '') {
-                    $erro++;
-                    $falhas[] = "Item ".($i+1).": título ou texto vazio";
-                    continue;
-                }
-
-                $slug   = gerarSlug($titulo);
-                $fonte  = $n['fonte'] ?? '';
-                $link   = $n['link'] ?? '';
-                $imagem = $n['imagem'] ?? '';
-                $data   = converterData($n['data_publicacao'] ?? '');
-
-                // monta insert dinâmico
-                $f = [];
-                $p = [];
-                $t = '';
-                $v = [];
-
-                if (in_array('titulo', $colunas)) {
-                    $f[]='titulo'; $p[]='?'; $t.='s'; $v[]=$titulo;
-                }
-                if (in_array('slug', $colunas)) {
-                    $f[]='slug'; $p[]='?'; $t.='s'; $v[]=$slug;
-                }
-                if (in_array('texto', $colunas)) {
-                    $f[]='texto'; $p[]='?'; $t.='s'; $v[]=$texto;
-                }
-                if (in_array('fonte', $colunas)) {
-                    $f[]='fonte'; $p[]='?'; $t.='s'; $v[]=$fonte;
-                }
-                if (in_array('noticia_url', $colunas)) {
-                    $f[]='noticia_url'; $p[]='?'; $t.='s'; $v[]=$link;
-                }
-                if (in_array('imagem_url', $colunas)) {
-                    $f[]='imagem_url'; $p[]='?'; $t.='s'; $v[]=$imagem;
-                }
-                if (in_array('publicado_em', $colunas)) {
-                    $f[]='publicado_em'; $p[]='?'; $t.='s'; $v[]=$data;
-                }
-                if (in_array('status', $colunas)) {
-                    $f[]='status'; $p[]='?'; $t.='s'; $v[]='publicado';
-                }
-
-                if (!$f) {
-                    $erro++;
-                    $falhas[] = "Item ".($i+1).": nenhuma coluna compatível";
-                    continue;
-                }
-
-                $sql = "INSERT INTO noticias (".implode(',',$f).") VALUES (".implode(',',$p).")";
-                $stmt = $conn->prepare($sql);
-
-                try {
-                    $stmt = $conn->prepare($sql);
-                    $stmt->bind_param($t, ...$v);
-
-                    // ✅ execute protegido individualmente
-                    $stmt->execute();
-
-                    $ok++;
-                    $stmt->close();
-
-                } catch (mysqli_sql_exception $e) {
-
-                    // ✅ DUPLICADO (UNIQUE) -> IGNORA e segue o baile
-                    if ((int)$e->getCode() === 1062) {
-                        $duplicadas++;
-                        // não conta como erro e não mata o processo
-                        continue;
-                    }
-
-                    // 🔴 outro erro -> registra
-                    $erro++;
-                    $falhas[] = "Item ".($i+1).": ".$e->getMessage();
-                }
+            if ($titulo === '' || $texto === '') {
+                $erro++;
+                $falhas[] = "Item ".($i+1).": título ou texto vazio";
+                continue;
             }
 
-            $mensagem = "✅ Inseridas: $ok | 🔁 Duplicadas: $duplicadas | ❌ Falharam: $erro";
+            $slug   = gerarSlug($titulo);
+            $fonte  = $n['fonte'] ?? '';
+            $link   = $n['link'] ?? '';
+            $imagem = $n['imagem'] ?? '';
+            $data   = converterData($n['data_publicacao'] ?? '');
+
+            // monta insert dinâmico
+            $f = [];
+            $p = [];
+            $t = '';
+            $v = [];
+
+            if (in_array('titulo', $colunas)) {
+                $f[]='titulo'; $p[]='?'; $t.='s'; $v[]=$titulo;
+            }
+            if (in_array('slug', $colunas)) {
+                $f[]='slug'; $p[]='?'; $t.='s'; $v[]=$slug;
+            }
+            if (in_array('texto', $colunas)) {
+                $f[]='texto'; $p[]='?'; $t.='s'; $v[]=$texto;
+            }
+            if (in_array('fonte', $colunas)) {
+                $f[]='fonte'; $p[]='?'; $t.='s'; $v[]=$fonte;
+            }
+            if (in_array('noticia_url', $colunas)) {
+                $f[]='noticia_url'; $p[]='?'; $t.='s'; $v[]=$link;
+            }
+            if (in_array('imagem_url', $colunas)) {
+                $f[]='imagem_url'; $p[]='?'; $t.='s'; $v[]=$imagem;
+            }
+            if (in_array('publicado_em', $colunas)) {
+                $f[]='publicado_em'; $p[]='?'; $t.='s'; $v[]=$data;
+            }
+            if (in_array('status', $colunas)) {
+                $f[]='status'; $p[]='?'; $t.='s'; $v[]='publicado';
+            }
+
+            if (!$f) {
+                $erro++;
+                $falhas[] = "Item ".($i+1).": nenhuma coluna compatível";
+                continue;
+            }
+
+            $sql = "INSERT INTO noticias (".implode(',',$f).") VALUES (".implode(',',$p).")";
+            $stmt = $conn->prepare($sql);
+
+            try {
+                $stmt = $conn->prepare($sql);
+                $stmt->bind_param($t, ...$v);
+
+                // ✅ execute protegido individualmente
+                $stmt->execute();
+
+                $ok++;
+                $stmt->close();
+
+            } catch (mysqli_sql_exception $e) {
+
+                // ✅ DUPLICADO (UNIQUE) -> IGNORA e segue o baile
+                if ((int)$e->getCode() === 1062) {
+                    $duplicadas++;
+                    // não conta como erro e não mata o processo
+                    continue;
+                }
+
+                // 🔴 outro erro -> registra
+                $erro++;
+                $falhas[] = "Item ".($i+1).": ".$e->getMessage();
+            }
         }
+
+        $mensagem = "✅ Inseridas: $ok | 🔁 Duplicadas: $duplicadas | ❌ Falharam: $erro";
     }
 }
 ?>
@@ -251,23 +264,15 @@ button{background:#1976d2;color:#fff;border:0;padding:12px 18px;border-radius:8p
 .msg{margin-top:10px;font-weight:bold}
 .err{background:#fff3f3;margin-top:10px;padding:10px;border-radius:8px}
 </style>
-<script>
-function pedirSenha(){
-  const s = prompt("Digite a senha de 4 números:");
-  if(!s) return false;
-  document.getElementById('senha').value = s;
-  return true;
-}
-</script>
 </head>
 <body>
 
 <div class="box">
 <h2>📰 Inserir Notícias via JSON</h2>
 
-<form method="post" onsubmit="return pedirSenha();">
+<form method="post">
 <textarea name="json"><?= htmlspecialchars($_POST['json'] ?? '') ?></textarea>
-<input type="hidden" name="senha" id="senha">
+<input type="hidden" name="csrf_carga_noticias" value="<?= htmlspecialchars($csrfCarga) ?>">
 <br><br>
 <button>Inserir</button>
 </form>
