@@ -16,6 +16,7 @@ $sql = "
            DATE_FORMAT(publicado_em, '%d/%m/%Y') AS data_formatada
     FROM noticias
     WHERE slug = ?
+      AND status = 'publicado'
     LIMIT 1
 ";
 $stmt = $conn->prepare($sql);
@@ -83,6 +84,7 @@ $stmt2 = $conn->prepare("
            DATE_FORMAT(publicado_em, '%d/%m/%Y') AS data_formatada
     FROM noticias
     WHERE slug != ?
+      AND status = 'publicado'
     ORDER BY RAND()
     LIMIT 10
 ");

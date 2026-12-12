@@ -6,9 +6,13 @@ if (!isset($_SESSION['admin'])) {
     header('Location: ../login.php');
     exit;
     }
+
+if (empty($_SESSION['csrf_noticias'])) {
+    $_SESSION['csrf_noticias'] = bin2hex(random_bytes(32));
+}
+$csrfNoticias = $_SESSION['csrf_noticias'];
     
     require_once '../conexao.php';
-    require_once 'topo.php';
     
 /* ======================================================
    FUNÇÃO: COMPRIMIR IMAGEM ATÉ 150KB
@@ -82,6 +86,75 @@ if (isset($_GET['upload_imagem'])) {
         'kb' => $kb,
         'restantes' => 30 - ($total + 1)
     ]);
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['acao_noticia'])) {
+    $csrf = $_POST['csrf_noticias'] ?? '';
+    if (!is_string($csrf) || !hash_equals($csrfNoticias, $csrf)) {
+        http_response_code(403);
+        exit('Sessão expirada. Atualize a página e tente novamente.');
+    }
+
+    $id = filter_var($_POST['id'] ?? null, FILTER_VALIDATE_INT);
+    $acao = $_POST['acao_noticia'];
+    if (!$id || !in_array($acao, ['ocultar', 'restaurar', 'apagar'], true)) {
+        http_response_code(400);
+        exit('Ação inválida.');
+    }
+
+    if ($acao === 'ocultar' || $acao === 'restaurar') {
+        $status = $acao === 'ocultar' ? 'arquivado' : 'publicado';
+        $stmt = $conn->prepare('UPDATE noticias SET status = ? WHERE id = ? LIMIT 1');
+        $stmt->bind_param('si', $status, $id);
+        $stmt->execute();
+        $mensagem = $acao === 'ocultar' ? 'Notícia ocultada do portal.' : 'Notícia publicada novamente.';
+    } else {
+        $imagens = [];
+        $stmtImagens = $conn->prepare('SELECT arquivo FROM noticias_imagens WHERE noticia_id = ?');
+        $stmtImagens->bind_param('i', $id);
+        $stmtImagens->execute();
+        $resultadoImagens = $stmtImagens->get_result();
+        while ($imagem = $resultadoImagens->fetch_assoc()) {
+            $imagens[] = $imagem['arquivo'];
+        }
+
+        $conn->begin_transaction();
+        try {
+            $stmt = $conn->prepare('DELETE FROM comentarios WHERE noticia_id = ?');
+            $stmt->bind_param('i', $id);
+            $stmt->execute();
+            $stmt = $conn->prepare('DELETE FROM noticias_imagens WHERE noticia_id = ?');
+            $stmt->bind_param('i', $id);
+            $stmt->execute();
+            $stmt = $conn->prepare('DELETE FROM noticias WHERE id = ? LIMIT 1');
+            $stmt->bind_param('i', $id);
+            $stmt->execute();
+            if ($stmt->affected_rows !== 1) {
+                throw new RuntimeException('Notícia não encontrada.');
+            }
+            $conn->commit();
+        } catch (Throwable $erro) {
+            $conn->rollback();
+            http_response_code(500);
+            exit('Não foi possível excluir a notícia.');
+        }
+
+        $pastaUploads = realpath(__DIR__ . '/../uploads/noticias');
+        if ($pastaUploads !== false) {
+            foreach ($imagens as $arquivo) {
+                $caminho = realpath(__DIR__ . '/../' . ltrim(str_replace('\\', '/', $arquivo), '/'));
+                if ($caminho !== false
+                    && strpos($caminho, $pastaUploads . DIRECTORY_SEPARATOR) === 0
+                    && is_file($caminho)) {
+                    unlink($caminho);
+                }
+            }
+        }
+        $mensagem = 'Notícia excluída permanentemente.';
+    }
+
+    header('Location: noticias.php?mensagem=' . urlencode($mensagem));
     exit;
 }
 
@@ -165,6 +238,7 @@ $res = $conn->query("
     FROM noticias
     ORDER BY id DESC
 ");
+require_once 'topo.php';
 ?>
 <!DOCTYPE html>
 <html lang="pt-br">
@@ -191,6 +265,7 @@ $res = $conn->query("
 
 <form method="post">
 <input type="hidden" name="id" value="<?= $editar['id'] ?>">
+<input type="hidden" name="status" value="<?= htmlspecialchars($editar['status'], ENT_QUOTES, 'UTF-8') ?>">
 
 <label>Título</label>
 <input class="form-control mb-2" name="titulo" value="<?= htmlspecialchars($editar['titulo']) ?>">
@@ -230,8 +305,27 @@ $res = $conn->query("
 <button class="btn btn-success mt-3">Salvar Alterações</button>
 </form>
 
+<div class="d-flex flex-wrap gap-2 mt-3">
+<form method="post" onsubmit="return confirm('<?= $editar['status'] === 'arquivado' ? 'Publicar novamente' : 'Ocultar' ?> esta notícia?');">
+<input type="hidden" name="csrf_noticias" value="<?= htmlspecialchars($csrfNoticias, ENT_QUOTES, 'UTF-8') ?>">
+<input type="hidden" name="id" value="<?= (int)$editar['id'] ?>">
+<input type="hidden" name="acao_noticia" value="<?= $editar['status'] === 'arquivado' ? 'restaurar' : 'ocultar' ?>">
+<button class="btn btn-secondary"><?= $editar['status'] === 'arquivado' ? 'Publicar novamente' : 'Ocultar notícia' ?></button>
+</form>
+<form method="post" onsubmit="return confirm('Excluir esta notícia permanentemente? Os comentários e as imagens da galeria também serão removidos. Esta ação não pode ser desfeita.');">
+<input type="hidden" name="csrf_noticias" value="<?= htmlspecialchars($csrfNoticias, ENT_QUOTES, 'UTF-8') ?>">
+<input type="hidden" name="id" value="<?= (int)$editar['id'] ?>">
+<input type="hidden" name="acao_noticia" value="apagar">
+<button class="btn btn-danger">Excluir permanentemente</button>
+</form>
+</div>
+
 </div>
 </div>
+<?php endif; ?>
+
+<?php if (isset($_GET['mensagem'])): ?>
+<div class="alert alert-success"><?= htmlspecialchars($_GET['mensagem'], ENT_QUOTES, 'UTF-8') ?></div>
 <?php endif; ?>
 
 <table class="table table-dark table-striped">

@@ -7,7 +7,7 @@ require_once 'cron_api_google.php';
 $conn->query("
     UPDATE noticias
     SET status = 'publicado'
-    WHERE status IS NULL OR status <> 'publicado'
+    WHERE status IS NULL
 ");
 
 $conn->query("
@@ -23,6 +23,7 @@ $sql_ultimas = "
       SELECT id, titulo, slug, imagem_url, categoria,
        DATE_FORMAT(publicado_em, '%d/%m/%Y') AS data_formatada
 FROM noticias
+WHERE status = 'publicado'
 ORDER BY COALESCE(publicado_em, criado_em, atualizado_em) DESC, id DESC
 ";
 $res = $conn->query($sql_ultimas);
@@ -105,7 +106,7 @@ if ($resImgs && $resImgs->num_rows > 0) {
 
 
 
-$sql_total = "SELECT COUNT(*) AS total FROM noticias";
+$sql_total = "SELECT COUNT(*) AS total FROM noticias WHERE status = 'publicado'";
 $res_total = $conn->query($sql_total);
 $totalNoticias = 0;
 
@@ -124,6 +125,7 @@ if ($res_total && $row = $res_total->fetch_assoc()) {
 $sql_mais_lidas = "
     SELECT titulo, noticia_url
 FROM noticias
+WHERE status = 'publicado'
 ORDER BY acessos DESC
 LIMIT 5
 ";
@@ -135,7 +137,7 @@ $resultado_mais_lidas = $conn->query($sql_mais_lidas);
 $sql_categorias = "
     SELECT DISTINCT categoria
 FROM noticias
-WHERE categoria IS NOT NULL
+WHERE categoria IS NOT NULL AND status = 'publicado'
     ORDER BY categoria ASC
 ";
 $resultado_categorias = $conn->query($sql_categorias);
