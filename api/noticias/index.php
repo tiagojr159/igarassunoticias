@@ -79,9 +79,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
 }
 
 $token = getenv('IGARASSU_DOT_TOKEN');
-$arquivoToken = dirname(__DIR__, 2) . '/config.dot.local.php';
-if (($token === false || $token === '') && is_file($arquivoToken)) {
-    $token = require $arquivoToken;
+if ($token === false || $token === '') {
+    require dirname(__DIR__, 2) . '/config.php';
+    $token = $dot_api_token ?? null;
 }
 if (!is_string($token) || !preg_match('/\A[A-Za-z0-9_-]{43,256}\z/', $token)) {
     responder(503, ['erro' => 'A publicação por API está indisponível.']);
